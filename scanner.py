@@ -4,7 +4,7 @@ Run:  python scanner.py            (real data + Telegram)
 """
 import json, os, sys
 import pandas as pd
-import data, notifier, smc_engine
+import data, notifier, smc_engine, journal
 
 SYMBOL = os.environ.get("SYMBOL", "XAUUSD")
 INTERVAL = "1h"
@@ -27,9 +27,17 @@ def main():
     res = smc_engine.run(df, swing_len=p["swing_len"], rr=p["rr"], sl_buf=p["sl_buf"])
     now = pd.Timestamp.now(tz="UTC")
     fresh = [s for s in res.signals if now - s.timestamp <= pd.Timedelta(minutes=130)]
-    print(f"{SYMBOL} last bar {df['timestamp'].iloc[-1]} | params {p} | fresh signals: {len(fresh)}")
-    for s in fresh:
+    j = journal.load()
+    new = journal.add_signals(j, SYMBOL, "H1", fresh)          # only never-seen signals
+    closed = journal.resolve(j, df)                             # score earlier signals vs. price
+    journal.save(j)
+    print(f"{SYMBOL} last bar {df['timestamp'].iloc[-1]} | params {p} | new signals: {len(new)} | closed: {len(closed)}")
+    for s in new:
         notifier.send(notifier.fmt_signal(s, SYMBOL, "H1"))
+    for e in closed:
+        if e["stage"] == "SIGNAL":
+            tag = {"win": "✅ TP HIT", "loss": "❌ SL HIT", "expired": "⏱ CLOSED (time limit)"}[e["status"]]
+            notifier.send(f"{tag} - {e['symbol']} {e['kind']}\nEntry {e['entry']} -> result {e['r']:+.2f}R (net of costs)")
 
 
 if __name__ == "__main__":

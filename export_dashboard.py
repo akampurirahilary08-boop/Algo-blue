@@ -79,6 +79,7 @@ def main():
     base = data.fetch(SYMBOL, "15m")
     hourly = data.fetch(SYMBOL, "1h")
     out = {"symbol": SYMBOL, "updated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC"),
+           "updated_ts": int(pd.Timestamp.now(tz="UTC").timestamp()),
            "params": p, "tf": {}}
     step = pd.Timedelta(minutes=15)
     for tf, rule in TFS.items():
