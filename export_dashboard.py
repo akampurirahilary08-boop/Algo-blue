@@ -1,13 +1,13 @@
-"""Builds docs/data.json for the dashboard: candles + SMC overlays + signals + backtest
-stats for several timeframes, all resampled from ONE base feed so they stay in sync.
+"""Builds the dashboard data: docs/data/<SYMBOL>.json (candles + SMC overlays + signals + backtest stats for
+M15/H1/H4/D1, all resampled from ONE base feed so timeframes stay in sync), docs/symbols.json (market list),
+and docs/hist/<SYMBOL>.json (long history for the Strategy Lab; refreshed monthly to keep the repo small).
 Run:  python export_dashboard.py
 """
 import json, os
 import numpy as np
 import pandas as pd
-import data, smc_engine, backtest_engine, scanner
+import data, smc_engine, backtest_engine, scanner, symbols
 
-SYMBOL = os.environ.get("SYMBOL", "XAUUSD")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOW = 300                                   # candles shown per timeframe
 TFS = {"M15": "15min", "H1": "1h", "H4": "4h", "D1": "1D"}
@@ -31,13 +31,13 @@ def pivot_index(df, i, price, up):
     return max(i - 10, 0)
 
 
-def build(df, p, tf):
-    res = smc_engine.run(df, swing_len=p["swing_len"], rr=p["rr"], sl_buf=p["sl_buf"])
+def build(df, p, symbol):
+    nd = symbols.cfg(symbol)["dec"]
+    res = smc_engine.run(df, swing_len=p["swing_len"], rr=p["rr"], sl_buf=p["sl_buf"], nd=nd)
     n, off = len(df), max(len(df) - SHOW, 0)
     T = lambda i: int(df["timestamp"].iloc[min(i, n - 1)].timestamp())
-    inwin = lambda i: i >= off
-    candles = [[T(i), round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2),
-                round(float(r.close), 2)] for i, r in enumerate(df.iloc[off:].itertuples(), off)]
+    R = lambda v: round(float(v), nd)
+    candles = [[T(i), R(r.open), R(r.high), R(r.low), R(r.close)] for i, r in enumerate(df.iloc[off:].itertuples(), off)]
     cl = df["close"].values
 
     def mitigated(start, lo, hi, bull):
@@ -52,20 +52,20 @@ def build(df, p, tf):
         bull = o.kind in ("demand", "breaker_dem")
         end = min(mitigated(o.start_idx, o.low, o.high, bull), o.end_idx + 40, n - 1)
         if end >= off:
-            ob.append({"a": o.start_idx - off, "b": end - off, "hi": o.high, "lo": o.low, "k": o.kind, "hp": bool(o.high_prob)})
+            ob.append({"a": o.start_idx - off, "b": end - off, "hi": R(o.high), "lo": R(o.low), "k": o.kind, "hp": bool(o.high_prob)})
     for f in res.fvgs:
         end = min(mitigated(f.start_idx, f.bot, f.top, f.kind == "bull"), f.end_idx + 20, n - 1)
         if end >= off:
-            fvg.append({"a": f.start_idx - off, "b": end - off, "top": f.top, "bot": f.bot, "k": f.kind})
+            fvg.append({"a": f.start_idx - off, "b": end - off, "top": R(f.top), "bot": R(f.bot), "k": f.kind})
     bos = []
     for b in res.bos_events:
-        if inwin(b["index"]):
+        if b["index"] >= off:
             up = b["kind"].endswith("up")
             bos.append({"a": max(pivot_index(df, b["index"], b["price"], up), off) - off,
-                        "b": b["index"] - off, "p": round(b["price"], 2), "k": b["kind"]})
+                        "b": b["index"] - off, "p": R(b["price"]), "k": b["kind"]})
     sig = [{"i": s.index - off, "t": T(s.index), "k": s.kind, "st": s.stage, "e": s.entry, "sl": s.sl,
-            "tp": s.tp} for s in res.signals if inwin(s.index)]
-    bt = backtest_engine.run(res, symbol=SYMBOL, signal_only=True)
+            "tp": s.tp} for s in res.signals if s.index >= off]
+    bt = backtest_engine.run(res, symbol=symbol, signal_only=True)
     eq = bt.equity_curve
     if len(eq) > 120:
         eq = [eq[int(j)] for j in np.linspace(0, len(eq) - 1, 120)]
@@ -74,23 +74,52 @@ def build(df, p, tf):
     return {"candles": candles, "ob": ob, "fvg": fvg, "bos": bos, "sig": sig, "stats": stats, "equity": eq}
 
 
-def main():
-    p = scanner.params()
-    base = data.fetch(SYMBOL, "15m")
-    hourly = data.fetch(SYMBOL, "1h")
-    out = {"symbol": SYMBOL, "updated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC"),
-           "updated_ts": int(pd.Timestamp.now(tz="UTC").timestamp()),
+def write_hist(symbol, base, hourly):
+    nd = symbols.cfg(symbol)["dec"]
+    rnd = lambda df: [[int(r.timestamp.timestamp()), round(float(r.open), nd), round(float(r.high), nd),
+                       round(float(r.low), nd), round(float(r.close), nd)] for r in df.itertuples()]
+    h = {"M15": rnd(base), "H1": rnd(hourly), "H4": rnd(resample(hourly, "4h", pd.Timedelta(hours=1))),
+         "D1": rnd(resample(hourly, "1D", pd.Timedelta(hours=1)))}
+    os.makedirs(os.path.join(HERE, "docs", "hist"), exist_ok=True)
+    json.dump({"symbol": symbol, "tf": h}, open(os.path.join(HERE, "docs", "hist", f"{symbol}.json"), "w"), separators=(",", ":"))
+
+
+def export_symbol(symbol, now):
+    p = scanner.params(symbol)
+    base = data.fetch(symbol, "15m")
+    hourly = data.fetch(symbol, "1h")
+    out = {"symbol": symbol, "updated": now.strftime("%Y-%m-%d %H:%M UTC"), "updated_ts": int(now.timestamp()),
            "params": p, "tf": {}}
     step = pd.Timedelta(minutes=15)
     for tf, rule in TFS.items():
-        if tf == "D1":      # 15m feed only spans ~60 days, so use the longer hourly feed for D1
+        if tf == "D1":      # the 15m feed only spans ~60 days, so D1 uses the longer hourly feed
             df = resample(hourly, rule, pd.Timedelta(hours=1))
         else:
             df = base if tf == "M15" else resample(base, rule, step)
-        out["tf"][tf] = build(df, p, tf)
-        print(tf, len(df), "bars,", len(out["tf"][tf]["sig"]), "signals in view")
+        out["tf"][tf] = build(df, p, symbol)
+    os.makedirs(os.path.join(HERE, "docs", "data"), exist_ok=True)
+    json.dump(out, open(os.path.join(HERE, "docs", "data", f"{symbol}.json"), "w"), separators=(",", ":"))
+    hp = os.path.join(HERE, "docs", "hist", f"{symbol}.json")
+    if not os.path.exists(hp) or (now.day <= 7 and now.weekday() == 0 and now.hour < 3):
+        write_hist(symbol, base, hourly)
+    print(symbol, "OK", {tf: len(v["candles"]) for tf, v in out["tf"].items()})
+
+
+def main():
+    now = pd.Timestamp.now(tz="UTC")
+    done = []
+    for s in symbols.enabled():
+        try:
+            export_symbol(s, now)
+            done.append(s)
+        except Exception as e:
+            print(f"{s}: FAILED - {e}")
+    meta = [{"id": s, **{k: v for k, v in symbols.cfg(s).items() if k != "ticker"}} for s in done]
     os.makedirs(os.path.join(HERE, "docs"), exist_ok=True)
-    json.dump(out, open(os.path.join(HERE, "docs", "data.json"), "w"), separators=(",", ":"))
+    json.dump({"updated": now.strftime("%Y-%m-%d %H:%M UTC"), "symbols": meta},
+              open(os.path.join(HERE, "docs", "symbols.json"), "w"), separators=(",", ":"))
+    if not done:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

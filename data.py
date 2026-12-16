@@ -1,7 +1,8 @@
 """Market data via yfinance (works on GitHub Actions / any normal internet)."""
 import pandas as pd
 
-TICKERS = {"XAUUSD": "GC=F", "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X", "BTCUSD": "BTC-USD"}
+import symbols
+TICKERS = {k: v["ticker"] for k, v in symbols.SYMBOLS.items()}
 PERIOD = {"15m": "60d", "30m": "60d", "1h": "730d", "1d": "5y"}
 
 

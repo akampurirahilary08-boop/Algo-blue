@@ -113,6 +113,7 @@ def run(
     liq_len:    int   = 20,
     rr:         float = 2.0,
     sl_buf:     float = 0.3,
+    nd:         int   = 2,
 ) -> SMCResult:
     """
     Run the full SMC analysis on a DataFrame with columns:
@@ -321,8 +322,8 @@ def run(
         signals.append(Signal(
             index=i, timestamp=df["timestamp"].iloc[i],
             kind="LONG", stage=stage,
-            entry=round(entry, 2), sl=round(sl, 2),
-            tp=round(tp, 2), rr=rr, atr=round(atr_v, 2)
+            entry=round(entry, nd), sl=round(sl, nd),
+            tp=round(tp, nd), rr=rr, atr=round(atr_v, nd)
         ))
 
     for i in choch_dn_idx:
@@ -336,8 +337,8 @@ def run(
         signals.append(Signal(
             index=i, timestamp=df["timestamp"].iloc[i],
             kind="SHORT", stage=stage,
-            entry=round(entry, 2), sl=round(sl, 2),
-            tp=round(tp, 2), rr=rr, atr=round(atr_v, 2)
+            entry=round(entry, nd), sl=round(sl, nd),
+            tp=round(tp, nd), rr=rr, atr=round(atr_v, nd)
         ))
 
     signals.sort(key=lambda s: s.index)

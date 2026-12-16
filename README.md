@@ -47,3 +47,23 @@ same signals. Not included yet by design.
 - Yahoo gold futures (GC=F) prices differ slightly from Exness XAUUSD; always check your chart.
 - The Quant Desk tests 24 variants; some will look good by luck. Only trust a variant that
   stays good over weeks of live alerts.
+
+## Strategy Lab and custom strategies
+- **Dashboard -> Strategy Lab:** paste JavaScript, press Run (Ctrl+Enter). It plots your signals/lines on the chart and
+  backtests them on the selected timeframe (up to ~11,000 hourly candles). Code stays on your device; Save keeps it in your browser.
+- **Alerts for your own strategy:** copy `strategies/example_ema_cross.py`, rename it, edit `signals()`, set `ENABLED = True`
+  and upload it to the repo's `strategies` folder. The hourly scanner then alerts and scores it in the Forward journal.
+- `docs/hist.json` (long history for the Lab) is written automatically on the first run and every Monday.
+
+## Multi-market update
+- Markets live in `symbols.py` (gold, silver, EURUSD, GBPUSD, USDJPY, BTC, ETH, NAS100, oil). Edit `DEFAULT_ENABLED`, or set the `SMC_SYMBOLS` env var (e.g. `XAUUSD,EURUSD`) in scan.yml.
+- Costs in `symbols.py` are estimates; adjust to your Exness spreads.
+- Only gold (PAXG proxy), BTC and ETH have free live ticks. Other markets refresh when the hourly scanner runs.
+- After upgrading delete the old `docs/data.json` and `docs/hist.json`. Run the scanner once, then the research workflow (it now takes longer, one pass per market).
+
+## Strategy and analytics additions
+- `strategies/asian_sweep.py`: Asian range (00-07 UTC) swept in London (07-12 UTC), then reversal entry, SL beyond the wick, TP 2R, one trade per day. Runs on all markets. Set `ENABLED = False` inside to switch it off.
+- `confluence.py`: every alert gets a 0-3 higher-timeframe score (H4 trend, D1 trend, premium/discount zone). It is shown in the alert and saved in the journal. Set env `SMC_MIN_SCORE=2` in scan.yml to only be alerted on 2+; all signals are still journaled so you can see whether the score helps.
+- Analytics page: expectancy, profit factor, drawdown, account replay, FTMO-style limit check, and breakdowns by market, strategy, session, weekday and score.
+- Daily heartbeat Telegram message at ~09:00 Kampala (`SMC_NO_HEARTBEAT=1` turns it off).
+- `ranking.py`: each alert shows a Quality 0-100 (grade A/B/C) = confluence + the strategy's own journal track record (after 10 closed trades) + reward-to-risk. When 2+ alerts fire in the same hourly run they are sent best-first, followed by a "Ranked signals / Top pick" summary. It is a guide, not a probability.

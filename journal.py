@@ -4,10 +4,10 @@ R = profit in multiples of the risk (1R = distance entry->SL), net of spread + c
 """
 import json, os
 import pandas as pd
+import symbols
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(HERE, "docs", "journal.json")
-COST_PER_OZ = 0.30 + 7.0 / 100        # spread + commission per ounce (Exness-style, XAUUSD)
 EXPIRE_BARS = 120                      # close at market after this many bars if neither level hit
 
 
@@ -27,7 +27,7 @@ def sid(symbol, tf, s):
     return f"{symbol}|{tf}|{int(pd.Timestamp(s.timestamp).timestamp())}|{s.kind}|{s.stage}"
 
 
-def add_signals(j, symbol, tf, signals):
+def add_signals(j, symbol, tf, signals, scorer=None):
     """Adds signals not logged before; returns only the NEW ones."""
     have = {e["id"] for e in j["entries"]}
     new = []
@@ -37,7 +37,8 @@ def add_signals(j, symbol, tf, signals):
             continue
         j["entries"].append({"id": i, "symbol": symbol, "tf": tf, "t": int(pd.Timestamp(s.timestamp).timestamp()),
                              "kind": s.kind, "stage": s.stage, "entry": s.entry, "sl": s.sl, "tp": s.tp,
-                             "rr": s.rr, "status": "open", "r": None, "closed_t": None})
+                             "rr": s.rr, "status": "open", "r": None, "closed_t": None}
+                         | (scorer(s) if scorer else {}))
         new.append(s)
     return new
 
@@ -45,15 +46,15 @@ def add_signals(j, symbol, tf, signals):
 def _net_r(e, exit_price):
     risk = abs(e["entry"] - e["sl"])
     gross = (exit_price - e["entry"]) if e["kind"] == "LONG" else (e["entry"] - exit_price)
-    return round((gross - COST_PER_OZ) / risk, 3)
+    return round((gross - symbols.cost(e["symbol"])) / risk, 3)
 
 
-def resolve(j, df):
+def resolve(j, df, symbol=None):
     """Walks bars after each open entry. Same-bar TP and SL counts as a loss (conservative)."""
     closed = []
     ts = df["timestamp"]
     for e in j["entries"]:
-        if e["status"] != "open":
+        if e["status"] != "open" or (symbol and e["symbol"] != symbol):
             continue
         after = df[ts > pd.Timestamp(e["t"], unit="s", tz="UTC")]
         for n, (_, b) in enumerate(after.iterrows(), 1):

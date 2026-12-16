@@ -30,13 +30,15 @@ def send(text):
     return sent
 
 
-def fmt_signal(sig, symbol, tf):
+def fmt_signal(sig, symbol, tf, dec=2, conf=None, rating=None):
     arrow = "LONG" if sig.kind == "LONG" else "SHORT"
     if sig.stage == "SIGNAL":
         head = f"🎯 SIGNAL - {symbol} {arrow} ({tf})"
     else:
         head = f"⚠️ HEADS UP - {symbol} {arrow} ({tf})\nCHoCH seen, waiting for FVG confirmation"
     risk = abs(sig.entry - sig.sl)
-    return (f"{head}\nEntry: {sig.entry:.2f}\nSL:    {sig.sl:.2f}  (risk {risk:.2f})\n"
-            f"TP:    {sig.tp:.2f}\nRR: {sig.rr} | ATR: {sig.atr}\n"
-            f"Time: {sig.timestamp:%Y-%m-%d %H:%M} UTC\n\nNot financial advice - check the chart before trading.")
+    return (f"{head}\nEntry: {sig.entry:.{dec}f}\nSL:    {sig.sl:.{dec}f}  (risk {risk:.{dec}f})\n"
+            f"TP:    {sig.tp:.{dec}f}\nRR: {sig.rr}" + (f" | ATR: {sig.atr}" if sig.atr else "") + "\n"
+            + (f"Confluence: {conf['score']}/3 ({conf['why']})\n" if conf else "")
+            + (f"Quality: {rating['q']}/100 grade {rating['grade']} ({rating['note']})\n" if rating else "")
+            + f"Time: {sig.timestamp:%Y-%m-%d %H:%M} UTC\n\nNot financial advice - check the chart before trading.")

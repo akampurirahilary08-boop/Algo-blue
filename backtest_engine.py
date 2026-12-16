@@ -12,18 +12,7 @@ from typing import Optional
 from smc_engine import Signal, SMCResult
 
 
-SPREAD_PIPS = {
-    "XAUUSD": 0.30,   # 30 cents per unit = ~$0.30 spread for Gold
-    "EURUSD": 0.00010,
-    "GBPUSD": 0.00012,
-}
-
-COMMISSION_PER_LOT = 7.0   # $7 round trip per standard lot (Exness Raw)
-LOT_SIZE = {
-    "XAUUSD": 100,    # 1 lot = 100 oz
-    "EURUSD": 100000,
-    "GBPUSD": 100000,
-}
+import symbols
 
 
 @dataclass
@@ -88,29 +77,21 @@ def run(
     signals  = [s for s in smc.signals
                 if (not signal_only or s.stage == "SIGNAL")]
 
-    sp = spread if spread is not None else SPREAD_PIPS.get(symbol, 0.30)
+    cost_unit = spread if spread is not None else symbols.cost(symbol)   # spread+commission in price units
 
     trades:       list[Trade] = []
     equity        = initial_bal
     peak          = initial_bal
     equity_curve  = [initial_bal]
     dd_curve      = [0.0]
+    nd            = symbols.cfg(symbol)["dec"]
 
     for sig in signals:
         entry_i = sig.index
         sl_dist = abs(sig.entry - sig.sl)
         if sl_dist == 0:
             continue
-
-        # Position sizing: risk_pct of equity / sl_dist
-        risk_usd  = equity * risk_pct
-        lot_sz    = LOT_SIZE.get(symbol, 100)
-        unit_risk = sl_dist * lot_sz
-        lots      = risk_usd / unit_risk if unit_risk > 0 else 0.01
-        lots      = max(0.01, round(lots, 2))
-
-        # Execution cost
-        cost = sp * lot_sz * lots + COMMISSION_PER_LOT * lots
+        risk_usd = equity * risk_pct          # fixed-fractional risk, fractional position (ignores lot rounding)
 
         # Walk forward bar by bar to find exit
         outcome    = "OPEN"
@@ -123,35 +104,25 @@ def run(
 
             if sig.kind == "LONG":
                 if lo <= sig.sl:
-                    outcome    = "LOSS"
-                    exit_price = sig.sl
-                    exit_index = j
+                    outcome, exit_price, exit_index = "LOSS", sig.sl, j
                     break
                 if hi >= sig.tp:
-                    outcome    = "WIN"
-                    exit_price = sig.tp
-                    exit_index = j
+                    outcome, exit_price, exit_index = "WIN", sig.tp, j
                     break
             else:  # SHORT
                 if hi >= sig.sl:
-                    outcome    = "LOSS"
-                    exit_price = sig.sl
-                    exit_index = j
+                    outcome, exit_price, exit_index = "LOSS", sig.sl, j
                     break
                 if lo <= sig.tp:
-                    outcome    = "WIN"
-                    exit_price = sig.tp
-                    exit_index = j
+                    outcome, exit_price, exit_index = "WIN", sig.tp, j
                     break
 
         if outcome == "OPEN":
             continue   # skip unclosed trades at end of data
 
-        # P&L calculation
         price_diff = (exit_price - sig.entry) if sig.kind == "LONG" else (sig.entry - exit_price)
-        gross_pnl  = price_diff * lot_sz * lots
-        net_pnl    = gross_pnl - cost
-        pnl_r      = net_pnl / risk_usd if risk_usd > 0 else 0.0
+        pnl_r      = (price_diff - cost_unit) / sl_dist
+        net_pnl    = pnl_r * risk_usd
 
         equity += net_pnl
         if equity > peak:
@@ -170,14 +141,13 @@ def run(
             sl=sig.sl,
             tp=sig.tp,
             rr=sig.rr,
-            exit_price=round(exit_price, 2),
+            exit_price=round(exit_price, nd),
             exit_index=exit_index,
             outcome=outcome,
             pnl_r=round(pnl_r, 3),
             pnl_usd=round(net_pnl, 2),
             bars_held=exit_index - entry_i,
         ))
-
     # ── STATISTICS ────────────────────────────────────────────────────────────
     if not trades:
         return BacktestResult(
