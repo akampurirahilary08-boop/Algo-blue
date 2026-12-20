@@ -1,1 +1,27 @@
-{"params": {"swing_len": 5, "rr": 1.5, "sl_buf": 0.6}}
+{
+ "XAUUSD": {
+  "swing_len": 5,
+  "rr": 1.5,
+  "sl_buf": 0.6
+ },
+ "XAGUSD": {
+  "swing_len": 5,
+  "rr": 2.0,
+  "sl_buf": 0.3
+ },
+ "USDJPY": {
+  "swing_len": 10,
+  "rr": 2.0,
+  "sl_buf": 0.6
+ },
+ "NAS100": {
+  "swing_len": 14,
+  "rr": 3.0,
+  "sl_buf": 0.6
+ },
+ "USOIL": {
+  "swing_len": 10,
+  "rr": 3.0,
+  "sl_buf": 0.6
+ }
+}
