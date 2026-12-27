@@ -5,8 +5,8 @@
   "sl_buf": 0.6
  },
  "XAGUSD": {
-  "swing_len": 5,
-  "rr": 2.0,
+  "swing_len": 8,
+  "rr": 3.0,
   "sl_buf": 0.3
  },
  "USDJPY": {
